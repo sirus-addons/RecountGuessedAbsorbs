@@ -14,7 +14,7 @@ RecountGuessedAbsorbs.Version = tonumber(string.sub("$Revision: 24 $", 12, -3))
 
 local RL = LibStub("AceLocale-3.0"):GetLocale("Recount")
 local L = LibStub("AceLocale-3.0"):GetLocale("RecountGuessedAbsorbs")
---local L = LibStub("AceLocale-3.0"):GetLocale("RecountGuessedAbsorbs")
+
 
 
 local DetailTitles={}
@@ -54,7 +54,7 @@ DetailTitles.ShieldDamagedBy={
 -- Biffur: Keep track of active shields on each target
 local AllShields={}
 local ShieldNames={}
-local Epsilon=0.000000000000000001
+
 
 
 local AbsorbSpellDuration = 
@@ -226,18 +226,49 @@ local AbsorbSpellDuration =
 	[319166] = 30,
 	[374840] = 10,
 }
+for duration, spells in pairs({
+	[2] = {316282},
+	[5] = {319189},
+	[6] = {319552, 319795, 320059, 320173, 320284},
+	[7] = {318754, 319738, 319996, 320110, 320221},
+	[8] = {304672},
+	[9] = {381814},
+	[10] = {
+		304685, 305873, 305875, 308159, 308174, 310738, 313795, 315521, 315523,
+		315525, 315527, 315529, 317293, 317905, 317907, 317909, 317911, 319466,
+		319895, 320062, 320176, 320287, 321447, 321482, 371484, 374830, 375117,
+		379382, 379384, 379386, 379388, 379390, 379392, 379394, 379396, 379398,
+		379400, 381144, 381292, 381329, 381375, 381494, 381584, 381593, 381601,
+		381832, 382874, 382875, 382879, 382979, 383023, 383034, 383064, 383156,
+		383168,
+	},
+	[12] = {116849},
+	[15] = {
+		374895, 381083, 381085, 381087, 381113, 381172, 381203, 381232, 381261,
+		381359, 381383, 381410, 381436, 381465, 381550, 381579, 381629, 381658,
+		381684, 381713, 381743, 381772, 381806, 381827, 381855, 382884, 382889,
+		382893,
+	},
+	[16] = {382888},
+	[30] = {115295},
+	[45] = {381520},
+}) do
+	for _, id in ipairs(spells) do
+		AbsorbSpellDuration[id] = duration
+	end
+end
 
 
 -- global OnInit function, only called once during addon loading
 function RecountGuessedAbsorbs:OnInitialize()
 end
 
-function RecountGuessedAbsorbs:CombatLogEvent(_,timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags, ...)
+function RecountGuessedAbsorbs:CombatLogEvent(_,timestamp, eventtype, hideCaster, srcGUID, srcName, srcFlags, srcRaidFlags, dstGUID, dstName, dstFlags, dstRaidFlags, ...)
 	if not Recount.db.profile.GlobalDataCollect or not Recount.CurrentDataCollect then
 		return
 	end
 	
-	if not Recount:CheckRetentionFromFlags(srcFlags) and not Recount:CheckRetentionFromFlags(dstFlags) then
+	if not Recount:CheckRetentionFromFlags(srcFlags,srcName,srcGUID) and not Recount:CheckRetentionFromFlags(dstFlags,dstName,dstGUID) then
 		return
 	end
 
@@ -252,7 +283,7 @@ function RecountGuessedAbsorbs:CombatLogEvent(_,timestamp, eventtype, srcGUID, s
 		Recount:MatchGUID(dstName,dstGUID,dstFlags)
 	end
 	
-	if eventtype == "SPELL_AURA_APPLIED" then
+	if eventtype == "SPELL_AURA_APPLIED" or eventtype == "SPELL_AURA_REFRESH" then
 		RecountGuessedAbsorbs:SpellAuraApplied(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,...)
 	elseif eventtype == "SPELL_AURA_REMOVED" then
 		RecountGuessedAbsorbs:SpellAuraRemoved(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,...)
@@ -282,7 +313,7 @@ function RecountGuessedAbsorbs:SpellAuraApplied(timestamp, eventtype, srcGUID, s
 		if AllShields[dstName][spellId][srcName] then
 			Recount:DPrint("Valid shield is being rewritten without having been removed first: "..srcName.." "..dstName.." "..spellName)
 		end
-		AllShields[dstName][spellId][srcName] = timestamp + AbsorbSpellDuration[spellId]
+		AllShields[dstName][spellId][srcName] = {expires = timestamp + AbsorbSpellDuration[spellId]}
 		ShieldNames[spellId] = spellName
 		
 		if not Recount.db2.combatants[srcName]  then
@@ -301,17 +332,17 @@ function RecountGuessedAbsorbs:SpellAuraRemoved(timestamp, eventtype, srcGUID, s
 	if AbsorbSpellDuration[spellId] and spellName then
 		-- Yes? Lets remove it if it was tracked
 		if AllShields[dstName] and AllShields[dstName][spellId] and AllShields[dstName][spellId][srcName] then
-			if AllShields[dstName][spellId][srcName] >= timestamp then
-				Recount:DPrint("Removing " .. spellName .." from " .. dstName .. " at time ".. timestamp .. " old stamp was "..AllShields[dstName][spellId][srcName])
+			if AllShields[dstName][spellId][srcName].expires >= timestamp then
+				Recount:DPrint("Removing " .. spellName .." from " .. dstName .. " at time ".. timestamp .. " old stamp was "..AllShields[dstName][spellId][srcName].expires)
 				
 			else
-				Recount:DPrint("Removing " .. spellName .." from " .. dstName .. " at time ".. timestamp .. " old stamp was "..AllShields[dstName][spellId][srcName].." EXPIRED!!")
+				Recount:DPrint("Removing " .. spellName .." from " .. dstName .. " at time ".. timestamp .. " old stamp was "..AllShields[dstName][spellId][srcName].expires.." EXPIRED!!")
 			end
 			
 			-- Unfortunately last absorbs of a shield can show after the aura is removed in the combat log which is why we have to do the below, unfortunately
-			local packagedargs = {dstName,spellId,srcName}
+			local packagedargs = {dstName,spellId,srcName,AllShields[dstName][spellId][srcName]}
 			RecountGuessedAbsorbs:ScheduleTimer("RemoveShield",0.1,packagedargs)
---			AllShields[dstName][spellId][srcName]=0
+
 		else
 			Recount:DPrint("Shield "..spellName.." was removed on target "..dstName.." but wasn't detected as applied")
 		end
@@ -319,9 +350,13 @@ function RecountGuessedAbsorbs:SpellAuraRemoved(timestamp, eventtype, srcGUID, s
 end
 
 function RecountGuessedAbsorbs:RemoveShield(args)
-	local dstName, spellId, srcName = unpack(args)
-	Recount:DPrint("Removing "..dstName.." "..spellId.." "..srcName)
-	AllShields[dstName][spellId][srcName]=nil
+	local dstName, spellId, srcName, shield = unpack(args)
+	local spells = AllShields[dstName]
+	local casters = spells and spells[spellId]
+	if not casters or casters[srcName] ~= shield then return end
+	casters[srcName] = nil
+	if not next(casters) then spells[spellId] = nil end
+	if not next(spells) then AllShields[dstName] = nil end
 end
 
 function RecountGuessedAbsorbs:SwingDamage(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,amount, overkill,school, resisted, blocked, absorbed, critical, glancing, crushing)
@@ -382,21 +417,21 @@ function RecountGuessedAbsorbs:EnvironmentalDamage(timestamp, eventtype, srcGUID
 			HitType="Absorbed"
 		end--]]
 
-		RecountGuessedAbsorbs:AddAbsorbData("Environment", dstName, Recount:FixCaps(enviromentalType), Recount.SpellSchoolName[school], HitType, amount, resisted, srcGUID, 0, dstGUID, dstFlags, spellId, blocked, absorbed, timestamp)
+		RecountGuessedAbsorbs:AddAbsorbData("Environment", dstName, Recount:FixCaps(enviromentalType), Recount.SpellSchoolName[school], HitType, amount, resisted, srcGUID, 0, dstGUID, dstFlags, nil, blocked, absorbed, timestamp)
 	end
 end
 
-function RecountGuessedAbsorbs:SwingMissed(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags, missType, missAmount)
+function RecountGuessedAbsorbs:SwingMissed(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags, missType, isOffHand, missAmount)
 	
-	if missType == "ABSORB" then
-		RecountGuessedAbsorbs:AddAbsorbData(srcName, dstName, RL["Melee"], nil, Recount:FixCaps(missType),nil,nil, srcGUID, srcFlags, dstGUID, dstFlags, spellId, nil, missAmount, timestamp)
---		RecountGuessedAbsorbs:HandleAbsorbs(timestamp, dstName, dstGUID, dstFlags, L["Melee"], missAmount)
+	if missType == "ABSORB" and type(missAmount) == "number" and missAmount > 0 then
+		RecountGuessedAbsorbs:AddAbsorbData(srcName, dstName, RL["Melee"], nil, Recount:FixCaps(missType),nil,nil, srcGUID, srcFlags, dstGUID, dstFlags, nil, nil, missAmount, timestamp)
+
 	end
 end
 
-function RecountGuessedAbsorbs:SpellMissed(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,spellId, spellName, spellSchool, missType, missAmount)
+function RecountGuessedAbsorbs:SpellMissed(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,spellId, spellName, spellSchool, missType, isOffHand, missAmount)
 
-	if missType == "ABSORB" then
+	if missType == "ABSORB" and type(missAmount) == "number" and missAmount > 0 then
 		RecountGuessedAbsorbs:AddAbsorbData(srcName, dstName, spellName, nil, Recount:FixCaps(missType),nil,nil, srcGUID, srcFlags, dstGUID, dstFlags, spellId, nil, missAmount, timestamp)
 	end
 end
@@ -418,7 +453,8 @@ function RecountGuessedAbsorbs:AddAbsorbData(source, victim, ability, element, h
 	end
 	
 	for k,v in pairs(shieldref) do
-		for k2,v2 in pairs(v) do
+		for k2,shield in pairs(v) do
+			local v2 = shield.expires
 			if v2-currenttime < mintime then
 			
 				if v2-currenttime < -1.0 then
@@ -468,64 +504,19 @@ end
 -- global OnDisable
 function RecountGuessedAbsorbs:OnDisable()
 	RecountGuessedAbsorbs:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+	self:CancelAllTimers()
+	wipe(AllShields)
 end
-
---[[
-function Recount:AddShieldAbsorbOnMiss(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,spellId, spellName, spellSchool, missType, missAmount)
-
-	AllShields[dstName] = AllShields[dstName] or {}
-	AllShields[dstName].DivineAegisRemovedTime = AllShields[dstName].DivineAegisRemovedTime or 0
-	AllShields[dstName].PowerWordShieldRemovedTime = AllShields[dstName].PowerWordShieldRemovedTime or 0
-	
-	if missType == "ABSORB" then 
-		
-		if AllShields[dstName].DivineAegisActive == true then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. missAmount .. " damage absorbed by Divine Aegis (on miss)")
-			Recount:AddHealData(AllShields[dstName].DivineAegisOwner, dstName, "Divine Aegis", "Hit", missAmount,0, srcGUID,srcFlags,dstGUID,dstFlags,47515)
-		elseif (timestamp - AllShields[dstName].DivineAegisRemovedTime) <= 0.02 then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. missAmount .. " damage absorbed by Divine Aegis (on miss, after active cleared)")
-			Recount:AddHealData(AllShields[dstName].DivineAegisOwner, dstName, "Divine Aegis", "Hit", missAmount,0, srcGUID,srcFlags,dstGUID,dstFlags,47515)
-		elseif AllShields[dstName].PowerWordShieldActive == true then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. missAmount .. " damage absorbed by Power Word Shield (on miss)")
-			Recount:AddHealData(AllShields[dstName].PowerWordShieldOwner, dstName, "Power Word: Shield", "Hit", missAmount,0, srcGUID,srcFlags,dstGUID,dstFlags,10900)
-		elseif (timestamp - AllShields[dstName].PowerWordShieldRemovedTime) <= 0.02 then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. missAmount .. " damage absorbed by Power Word Shield (on miss, after active cleared)")
-			Recount:AddHealData(AllShields[dstName].PowerWordShieldOwner, dstName, "Power Word: Shield", "Hit", missAmount,0, srcGUID,srcFlags,dstGUID,dstFlags,10900)
-		end
-	end
-end
-
-function Recount:AddShieldAbsorbOnHit(timestamp, eventtype, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags,spellId, spellName, spellSchool, amount, overkill, school, resisted, blocked, absorbed, critical, glancing, crushing)
-
-	AllShields[dstName] = AllShields[dstName] or {}
-	AllShields[dstName].DivineAegisRemovedTime = AllShields[dstName].DivineAegisRemovedTime or 0
-	AllShields[dstName].PowerWordShieldRemovedTime = AllShields[dstName].PowerWordShieldRemovedTime or 0
-		
-	if absorbed ~= nil and absorbed ~= 0 then
-			
-		if AllShields[dstName].DivineAegisActive == true then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. absorbed .. " damage absorbed by Divine Aegis (on hit)")
-			Recount:AddHealData(AllShields[dstName].DivineAegisOwner, dstName, "Divine Aegis", "Hit", absorbed,0, srcGUID,srcFlags,dstGUID,dstFlags,47515)
-		elseif (timestamp - AllShields[dstName].DivineAegisRemovedTime) <= 0.02 then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. absorbed .. " damage absorbed by Divine Aegis (on hit, after active cleared)")
-			Recount:AddHealData(AllShields[dstName].DivineAegisOwner, dstName, "Divine Aegis", "Hit", absorbed,0, srcGUID,srcFlags,dstGUID,dstFlags,47515)
-		elseif AllShields[dstName].PowerWordShieldActive == true then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. absorbed .. " damage absorbed by Power Word Shield (on hit)")
-			Recount:AddHealData(AllShields[dstName].PowerWordShieldOwner, dstName, "Power Word: Shield", "Hit", absorbed,0, srcGUID,srcFlags,dstGUID,dstFlags,10900)
-		elseif (timestamp - AllShields[dstName].PowerWordShieldRemovedTime) <= 0.02 then
-			Recount:DPrint(dstName .. " was attacked by " .. srcName .. " with " .. spellName .. ", " .. absorbed .. " damage absorbed by Power Word Shield (on hit, after active cleared)")
-			Recount:AddHealData(AllShields[dstName].PowerWordShieldOwner, dstName, "Power Word: Shield", "Hit", absorbed,0, srcGUID,srcFlags,dstGUID,dstFlags,10900)
-		end
-	end
-end
---]]
 
 function RecountGuessedAbsorbs:DataModesGuessedAbsorbs(data, num)
-	if not data then return 0, 0 end
+	local fight = data and data.Fights and data.Fights[Recount.db.profile.CurDataSet]
+	if not fight then return 0, 0 end
+	local amount = fight.GuessedAbsorbs or 0
 	if num==1 then
-		return (data.Fights[Recount.db.profile.CurDataSet].GuessedAbsorbs or 0), (data.Fights[Recount.db.profile.CurDataSet].GuessedAbsorbs or 0)/((data.Fights[Recount.db.profile.CurDataSet].ActiveTime or 0) + Epsilon)
+		local duration = fight.ActiveTime or 0
+		return amount, duration > 0 and amount / duration or 0
 	else
-		return (data.Fights[Recount.db.profile.CurDataSet].GuessedAbsorbs or 0), {{data.Fights[Recount.db.profile.CurDataSet].GuessedAbsorbed,L["'s Guessed Absorbs"],DetailTitles.GuessedAbsorbed},{data.Fights[Recount.db.profile.CurDataSet].GuessedShieldedWho," "..L["Shielded Who"],DetailTitles.ShieldedWho},{data.Fights[Recount.db.profile.CurDataSet].ShieldDamagedBy," "..RL["Took Damage From"],DetailTitles.ShieldDamagedBy}}
+		return amount, {{fight.GuessedAbsorbed,L["'s Guessed Absorbs"],DetailTitles.GuessedAbsorbed},{fight.GuessedShieldedWho," "..L["Shielded Who"],DetailTitles.ShieldedWho},{fight.ShieldDamagedBy," "..RL["Took Damage From"],DetailTitles.ShieldDamagedBy}}
 	end
 end
 
@@ -534,16 +525,16 @@ end
 --end
 
 function RecountGuessedAbsorbs:TooltipFuncsGuessedAbsorbs(name,data)
-	local SortedData,total
+	local fight = data and data.Fights and data.Fights[Recount.db.profile.CurDataSet]
 	GameTooltip:ClearLines()
 	GameTooltip:AddLine(name)
-	Recount:AddSortedTooltipData(RL["Top 3"].." "..L["Guessed Absorbs"],data and data.Fights[Recount.db.profile.CurDataSet] and data.Fights[Recount.db.profile.CurDataSet].GuessedAbsorbed,3)
+	Recount:AddSortedTooltipData(RL["Top 3"].." "..L["Guessed Absorbs"],fight and fight.GuessedAbsorbed,3)
 	GameTooltip:AddLine("")
---	if name and Recount.db2.combatants[name].enClass == "HOSTILE" or Recount.db2.combatants[name].enClass == "MOB" then
---		Recount:AddSortedTooltipData(RL["Top 3"].." "..L["Took Damage From"],data and data.Fights[Recount.db.profile.CurDataSet] and data.Fights[Recount.db.profile.CurDataSet].DamagedBy,3)
---	else
-		Recount:AddSortedTooltipData(RL["Top 3"].." "..L["Shielded"],data and data.Fights[Recount.db.profile.CurDataSet] and data.Fights[Recount.db.profile.CurDataSet].GuessedShieldedWho,3)
---	end
+
+
+
+		Recount:AddSortedTooltipData(RL["Top 3"].." "..L["Shielded"],fight and fight.GuessedShieldedWho,3)
+
 	GameTooltip:AddLine("<"..RL["Click for more Details"]..">",0,0.9,0)
 end
 

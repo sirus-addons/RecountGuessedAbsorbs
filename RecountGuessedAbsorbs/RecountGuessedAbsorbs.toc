@@ -1,7 +1,8 @@
-﻿## Interface: 30300
+﻿## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: RecountGuessedAbsorbs
-## Notes: |@Version: 3@|A guessed absorbs main view module for Recount
-## Author: Elsia
+## Notes: A guessed absorbs main view module for Recount
+## Author: Sirus
 ## RequiredDeps: Recount
 ## OptionalDeps: Ace3, Recount
 ## X-Category: Combat
